@@ -528,20 +528,17 @@ rule amplicon_sorter:
 
         awk -v combo="{wildcards.combo}" \
             -v dataset="{DATASET_NAME}" \
+            -v label="{wildcards.sample}" \
             '
-        BEGIN {{
-            dataset_label = dataset
-            sub(/^[^_]+_/, "", dataset_label)
-        }}
         /^>/ {{
             prefix = ">consensus_" combo "_" dataset "_"
             if (index($0, prefix) == 1) {{
                 suffix = substr($0, length(prefix) + 1)
                 gsub(/[()]/, "_", suffix)
                 split(suffix, fields, "_")
-                if (fields[1] ~ /^[0-9]+$/ && fields[3] ~ /^[0-9]+$/) {{
-                    $0 = ">consensus_" combo "_" dataset_label \
-                        "_pass_group" fields[1] "_readcount_" fields[3]
+                if (fields[1] ~ /^[0-9]+$/ && fields[2] ~ /^[0-9]+$/ && fields[3] ~ /^[0-9]+$/) {{
+                    $0 = ">consensus_" combo "_" label \
+                        "_pass_group" fields[1] "_sub" fields[2] "_readcount_" fields[3]
                 }}
             }}
         }}
