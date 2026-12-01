@@ -111,59 +111,66 @@ In this study the dataset configs are in configs/
 ## Output Structure (summary)
 
 ```
-results_NTC_barbell_M13filt_3mm/                                                                                                                      
-├── amplicon_sorted
-│   └── <sample>
-│       └── SP27_NNN_SP5_NNN
-│           ├── COIs
-│               ├── results.csv
-│               ├── SP27_NNN_SP5_NNN_consensus_COIs.fasta
-│               └── SP27_NNN_SP5_NNN_NTC_exp/
-|               ...
-│           └── rRNAs
+results/                                                                                                                      
+├── amplicon_sorted/
+│   └── <sample>/
+│       └── SP27_NNN_SP5_NNN/
+│           ├── COIs/
+│           │   ├── results.csv
+│           │   ├── SP27_NNN_SP5_NNN_consensus_COIs.fasta
+│           │   ├── SP27_NNN_SP5_NNN_NTC_exp/
+│           │   └── ...
+│           └── rRNAs/
 │               ├── results.csv
 │               ├── SP27_NNN_SP5_NNN_consensus_rRNAs.fasta
-│               └── SP27_NNN_SP5_NNN_NTC_exp/
-|               ...
-├── barbell
-│   └── <sample>
+│               ├── SP27_NNN_SP5_NNN_NTC_exp/
+│               └── ...
+│
+├── barbell/
+│   └── <sample>/
 │       ├── annotate.log
 │       ├── annotate.tsv
 │       ├── filtered.tsv
 │       ├── filters.txt
 │       ├── m13_filter_summary.tsv
 │       ├── patterns.txt
-│       └── demuxed
-|           ├── SP27_NNN_SP5_NNN_NTC_exp.fastq.gz
-|           ...
-├── BLAST
-│   ├── <sample>
-|       ├── SP27_NNN_SP5_NNN_<barcode>_blast_top5.tsv
-|       ...
-├── COI_gene
-│   └── <sample>
+│       └── demuxed/
+│           ├── SP27_NNN_SP5_NNN_NTC_exp.fastq.gz
+│           └── ...
+│
+├── BLAST/
+│   └── <sample>/
+│       ├── SP27_NNN_SP5_NNN_<barcode>_blast_top5.tsv
+│       └── ...
+│
+├── COI_gene/
+│   └── <sample>/
 │       ├── SP27_NNN_SP5_001_NNN_COI.fasta
-├── primerless
-│   └── <sample>
-│       └── SP27_NNN_SP5_NNN
-│           ├── COIs
+│       └── ...
+│
+├── primerless/
+│   └── <sample>/
+│       └── SP27_NNN_SP5_NNN/
+│           ├── COIs/
+│           │   ├── round1_amplicon_SP27_NNN_SP5_NNN.fasta
+│           │   ├── cleaned_amplicon_SP27_NNN_SP5_NNN.fasta
+│           │   └── ...
+│           └── rRNAs/
 │               ├── round1_amplicon_SP27_NNN_SP5_NNN.fasta
-│               └── cleaned_amplicon_SP27_NNN_SP5_NNN.fasta
-|               ...
-│           └── rRNAs
-│               ├── round1_amplicon_SP27_NNN_SP5_NNN.fasta
-│               └── cleaned_amplicon_SP27_NNN_SP5_NNN.fasta
-|               ...
-├── rRNA_genes
-│   └── <sample>
+│               ├── cleaned_amplicon_SP27_NNN_SP5_NNN.fasta
+│               └── ...
+│
+├── rRNA_genes/
+│   └── <sample>/
 │       ├── SP27_NNN_SP5_001_NNN_18S.fa
 │       ├── SP27_NNN_SP5_001_NNN_28S.fa
-│       ...
-├── failures
-│   └── failures.tsv
-├── logs
-│   ├── <rule>_<sample>_<adapter_combo>.log
-...
+│       └── ...
+│
+├── failures/
+│   └── failures.tsv
+│
+└── logs/
+    └── <rule>_<sample>_<adapter_combo>.log
 ```
 - `failures.tsv` is a tab-separated file of the stages and amplicons yielding no results OR failing
    - it's good to look at this as the workflow runs to check if something is wrong
