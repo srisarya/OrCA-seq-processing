@@ -67,12 +67,13 @@ sample_key <- readr::read_csv("../../../OrCA-seq_slurm/DK_amplicon_blasting/all_
   distinct(sample, .keep_all = TRUE)
 
 BOLDistilled_taxonomy <- read_csv("BOLDistilled_Oct2026_COI_tax.csv") %>% 
-  dplyr::rename("kingdom-domain" = kingdom) %>% 
-  select(-species, -bin)
+  dplyr::rename("kingdom_domain" = kingdom) %>% 
+  select(-species, -bin) %>% 
+  dplyr::mutate(kingdom_domain = ifelse(kingdom_domain == "Animalia", "Metazoa", kingdom_domain))
 Eukaryome_SSU_taxonomy <- read_csv("Eukaryome_SSU_v2.1_tax.csv") %>% 
-  dplyr::rename("kingdom-domain" = domain)
+  dplyr::rename("kingdom_domain" = domain)
 Eukaryome_LSU_taxonomy <- read_csv("Eukaryome_LSU_v2.1_tax.csv") %>% 
-  dplyr::rename("kingdom-domain" = domain)
+  dplyr::rename("kingdom_domain" = domain)
 
 all_taxonomy <- rbind(BOLDistilled_taxonomy, Eukaryome_SSU_taxonomy, Eukaryome_LSU_taxonomy)
 
@@ -119,9 +120,9 @@ all_BLAST_barcodes <- read_tsv("all_BLAST_results.tsv", col_names = F) %>%
 # get lca from taxonomy
 
 ```{r}
-ranks <- c("kingdom-domain", "phylum", "class", "order", "family", "genus")
+ranks <- c("kingdom_domain", "phylum", "class", "order", "family", "genus")
 
-tax_cols <- intersect(c("kingdom-domain", "phylum", "class", "order", "family", "genus", "species"),
+tax_cols <- intersect(c("kingdom_domain", "phylum", "class", "order", "family", "genus", "species"),
                       names(all_BLAST_barcodes))
 
 lca_per_query <- all_BLAST_barcodes %>%
@@ -140,72 +141,19 @@ lca_per_query <- all_BLAST_barcodes %>%
              n_hits   = nrow(.x))
   }) %>%
   ungroup()%>%
-  mutate(
-    phylum_grouped = ifelse(phylum %in% expected_taxon, 
-                            phylum, 
-                            "off-target")) 
+  mutate(taxon_grouped = case_when(
+    order %in% c("Diplostraca", "Anomopoda") ~ "Cladocera",
+    order %in% c("Trombidiformes", "Sarcoptiformes", "Mesostigmata", "Ixodida", "Holothyrida", "Opilioacarida")  ~ "Acari",
+    order %in% c("Podocopida") ~ "Ostracoda",
+    phylum %in% expected_taxon ~ phylum,
+    class  %in% expected_taxon  ~ class,
+    TRUE ~ "off-target"
+  ))
+
+
+lca_per_query %>% filter(taxon_grouped == "off-target") %>% as.data.frame() %>% View()
 ```
 
-```{r calc lca}
-expected_taxon <- names(chosen_level_colours)
-
-# Calculate LCA and top hit per hit
-tax_cols_present <- c("kingdom-domain",
-                      "phylum",
-                      "class",
-                      "order",
-                      "family",
-                      "genus",
-                      "species")
-
-all_BLAST_barcodes_taxonomy_lca <- all_BLAST_barcodes %>%
-  group_by(qseqid) %>%
-  mutate(lca = {
-    agreed <- sapply(tax_cols_present, 
-                     functionhead(col) {
-      vals <- unique(na.omit(get(col)))
-      if (length(vals) == 1)
-        vals
-      else
-        NA_character_
-    })
-    lca <- tail(agreed[!is.na(agreed)], 1)
-    if (length(lca) == 0)
-      NA_character_
-    else
-      as.character(lca)
-  }) %>%
-  ungroup() %>%
-  rowwise() %>%
-  mutate(matching_rank = {
-    tax_values <- c(kingdom-domain, 
-                    phylum, 
-                    class, 
-                    order, 
-                    family, 
-                    genus, 
-                    species)
-    rank_names <- c("kingdom-domain",
-                    "phylum",
-                    "class",
-                    "order",
-                    "family",
-                    "genus",
-                    "species")
-    match_idx <- which(!is.na(tax_values) & 
-                         tax_values == lca)
-    if (length(match_idx) > 0)
-      rank_names[match_idx[1]]
-    else
-      NA_character_
-  }) %>%
-  ungroup() %>%
-  mutate(
-    phylum_grouped = ifelse(phylum %in% expected_taxon, 
-                            phylum, 
-                            "off-target"),
-    primer_barcode = paste0(barcode, ":", primer_set)) 
-```
 
 ```{r readcounts for all contigs violins, fig.height=3, fig.width=3}
 # readcount violins
@@ -325,12 +273,12 @@ all_BLAST_barcodes %>%
   labs(y = "log10 scaled Read Counts", x = "Barcode & Primer")
 
 
-# ggsave(
-#   filename = "plots/readcount_violins_log10.pdf",
-#   plot = readcounts_violins,
-#   width = 3,
-#   height = 3
-# )
+ggsave(
+  filename = "plots/readcount_violins_log10.pdf",
+  plot = readcounts_violins,
+  width = 3,
+  height = 3
+)
 ```
 
 # lollipops
@@ -359,7 +307,7 @@ create_lollipop_plot <- function(data,
     distinct(qseqid, primer_barcode, .keep_all = TRUE) %>% 
     mutate(!!y_var := forcats::fct_explicit_na(!!y_var, "NA"))
   if (biological_rank_order) {
-    biological_order <- c("domain",
+    biological_order <- c("kingdom_domain",
                           "phylum",
                           "class",
                           "order",
@@ -388,7 +336,7 @@ create_lollipop_plot <- function(data,
   colour_scale <- if (use_colour_map) {
     scale_color_manual(values = colour_map)
   } else {
-    scale_color_viridis_d()
+    scale_color_viridis_d(name = "magma")
   }
   ggplot(plot_data, aes(x = !!y_var, 
                         y = percentage)) +
@@ -429,8 +377,8 @@ create_lollipop_plot <- function(data,
 
 plot_matching_ranks_lollipop <-
   create_lollipop_plot(
-    all_BLAST_barcodes_taxonomy_lca,
-    matching_rank,
+    lca_per_query,
+    lca_rank,
     facet_vars = c("primer_set", "barcode"),
     biological_rank_order = TRUE
   ) +
@@ -438,32 +386,47 @@ plot_matching_ranks_lollipop <-
 
 plot_matching_ranks_lollipop
 
-# ggsave(
-#   filename = "plots/plot_matching_ranks_lollipop.pdf",
-#   plot = plot_matching_ranks_lollipop,
-#   width = 4.5,
-#   height = 3
-# )
+ggsave(
+  filename = "plots/plot_matching_ranks_lollipop.pdf",
+  plot = plot_matching_ranks_lollipop,
+  width = 4.5,
+  height = 3
+)
 ```
 
 ## proportions of correctly LCA-BLAST-ing contigs per chosen taxon
 
 ```{r phyla proportion plot grouped}
-
-all_BLAST_barcodes_taxonomy_lca %>%
+lca_per_query %>%
   distinct(qseqid, primer_barcode, .keep_all = TRUE) %>%
-  left_join(sample_key, by = c("sample", "barcode")) %>%
   filter(!is.na(expected_taxon)) %>%
   mutate(
-    hit = if_else(phylum_grouped %in% target_taxa_for_grouped_stack, phylum_grouped, "Other"),
-    hit = factor(hit, levels = c("Other", target_taxa_for_grouped_stack))
+    hit = if_else(taxon_grouped %in% expected_taxon, taxon_grouped, "Other"),
+    #hit = factor(hit, levels = c("Other", expected_taxon))
   ) %>%
   count(primer_set, barcode, expected_taxon, hit, name = "n_contigs") %>%
   ggplot(aes(x = expected_taxon, y = n_contigs, fill = hit)) +
-  geom_col(width = 0.7) +   # percentages: geom_col(position = "fill", width = 0.7)
+  geom_col(width = 0.7, position = "fill") +   # percentages: geom_col(position = "fill", width = 0.7)
   scale_fill_manual(values = chosen_level_colours) +
   facet_wrap(vars(primer_set, barcode), scales = "free_x") +
-  labs(x = "Taxon sampled", y = "Contigs", fill = "Taxon") +
+  labs(x = "Taxon sampled", y = "Contigs", fill = "Taxon", title = "All possible contigs") +
+  theme_classic(base_size = 7) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+lca_per_query %>%
+  distinct(qseqid, primer_barcode, .keep_all = TRUE) %>%
+    slice_max(readcount, by = c(sample, barcode)) %>%
+  filter(!is.na(expected_taxon)) %>%
+  mutate(
+    hit = if_else(taxon_grouped %in% expected_taxon, taxon_grouped, "Other"),
+    #hit = factor(hit, levels = c("Other", expected_taxon))
+  ) %>%
+  count(primer_set, barcode, expected_taxon, hit, name = "n_contigs") %>%
+  ggplot(aes(x = expected_taxon, y = n_contigs, fill = hit)) +
+  geom_col(width = 0.7, position = "fill") +   # percentages: geom_col(position = "fill", width = 0.7)
+  scale_fill_manual(values = chosen_level_colours) +
+  facet_wrap(vars(primer_set, barcode), scales = "free_x") +
+  labs(x = "Taxon sampled", y = "Contigs", fill = "Taxon", title = "Only keeping max read count contig per sample per barcode") +
   theme_classic(base_size = 7) +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 
@@ -473,7 +436,7 @@ all_BLAST_barcodes_taxonomy_lca %>%
 
 ## basic stats:
 ```{r}
-all_BLAST_barcodes_taxonomy_lca %>%
+lca_per_query %>%
      group_by(sample, primer_barcode) %>%
      summarize(n_contigs = n(), .groups = "drop") %>%
      group_by(primer_barcode) %>%
@@ -485,7 +448,7 @@ all_BLAST_barcodes_taxonomy_lca %>%
 ## average readcounts for barcodes
 
 ```{r barcode readcounts csv}
-all_BLAST_barcodes_taxonomy_lca %>% 
+lca_per_query %>% 
   distinct(qseqid, .keep_all = TRUE) %>% 
   group_by(primer_barcode) %>% 
   summarise(
@@ -497,31 +460,30 @@ all_BLAST_barcodes_taxonomy_lca %>%
     Max       = max(readcount),
     .groups   = "drop"
   ) %>% 
-  dplyr::rename("Barcode and Primer" = "primer_barcode") #%>% 
-  #write.csv("plots/mean_readcounts_per_barcode.csv", row.names = FALSE)
+  dplyr::rename("Barcode and Primer" = "primer_barcode") %>% 
+  write.csv("plots/mean_readcounts_per_barcode.csv", row.names = FALSE)
 ```
 
-## more lollipop plots
+## LCA taxon breakdown lolliplots
 
-```{r eval=FALSE, include=FALSE}
+```{r}
 plot_phyla_clean_lollipop <- create_lollipop_plot(
-  all_BLAST_barcodes_taxonomy_lca,
+  lca_per_query,
   expected_taxon,
   facet_vars = c("primer_set", "barcode")
 ) +
   labs(x = "")
 
 plot_phyla_clean_lollipop
-
-
 ```
 
 ## co-occurrence bubble plots
 
-```{r bubbles}
-blast_expected %>%
+```{r bubbles, fig.height=15, fig.width=20}
+lca_per_query %>%
+  filter(!is.na(expected_taxon)) %>% 
   ggplot(aes(x = sample, y = expected_taxon, size = readcount, color = expected_taxon)) +
-  geom_point(alpha = 0.5) +
+  geom_point() +
   scale_size_continuous(range = c(0.2, 3), name = "Read Count") +
   scale_color_manual(values = chosen_level_colours) +
   facet_grid(
@@ -531,12 +493,13 @@ blast_expected %>%
     space  = "free_x"
   ) +
   labs(x = "Sample", y = "Taxon", color = "Phylum") +
-  theme_classic(base_size = 8) +
+  theme_classic(base_size = 12) +
   theme(
     axis.text.x  = element_blank(),
-    axis.text.y  = element_text(size = 12),
-    strip.text.x = element_text(angle = 270, size = 12),
-    strip.text.y = element_text(angle = 270, size = 12)
+    strip.text.x = element_text(angle = 270),
+    strip.text.y = element_text(angle = 270),
+    legend.text = element_text(size = 12),
+    legend.position = "bottom"
   )
 ```
 
