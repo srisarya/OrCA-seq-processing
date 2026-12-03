@@ -17,27 +17,27 @@ options(scipen = 999)
 ```
 
 ```{r}
-smk_job_runtimes <-fromJSON("../../../../OrCA-seq_snakemake/OrCA-seq-processing/runtimes.json") %>% 
+smk_job_runtimes <-fromJSON("snakemake_runtimes.json") %>% 
   as.data.frame %>% 
   dplyr::select(data.values.rule, data.values.runtime) %>% 
   dplyr::rename("Job" = "data.values.rule", 
                 "Time" = "data.values.runtime") %>%
   mutate(
     Job = case_when(
-      Job == "pychopper" ~ "Pychopper",
-      Job == "cutadapt_sp5" ~ "Demultiplex round 1",
-      Job == "cutadapt_sp27" ~ "Demultiplex round 2",
+      Job == "barbell_filter" ~ "Barbell filter",
+      Job == "barbell_trim" ~ "Barbell trim and remove bad reads",
       Job == "amplicon_sorter" ~ "AmpliconSorter",
       Job == "primer_removal" ~ "Primer removal",
-      Job == "barrnap_extract" ~ "Barrnap extraction",
-      Job == "reorganize_cois" ~ "Reorganise COIs")) %>% 
-  dplyr::mutate(Job = factor(Job, levels = c("Pychopper",
-                                                "Demultiplex round 1",
-                                                "Demultiplex round 2",
-                                                "AmpliconSorter",
-                                                "Primer removal",
-                                                "Barrnap extraction",
-                                                "Reorganise COIs")))
+      Job == "pybarrnap_extract" ~ "pyBarrnap extraction",
+      Job == "reorganize_cois" ~ "Reorganise COIs",
+      Job == "blast" ~ "BLASTn and tBLASTx")) %>% 
+  dplyr::mutate(Job = factor(Job, levels = c("Barbell filter",
+                                             "Barbell trim and remove bad reads",
+                                             "AmpliconSorter",
+                                             "Primer removal",
+                                             "pyBarrnap extraction",
+                                             "Reorganise COIs",
+                                            "BLASTn and tBLASTx")))
 average_times <-
   smk_job_runtimes %>% 
   group_by(Job) %>% 

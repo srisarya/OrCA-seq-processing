@@ -30,13 +30,13 @@ One row per consensus sequence (`qseqid`), with the dataset, sample, barcode, pr
 and number of supporting reads (`readcount`) parsed from the sequence name.
 
 ```{r load-consensus-barcodes}
-consensus_barcodes <- read_tsv("all_BLAST_top5.tsv", col_names = FALSE) %>%
+consensus_barcodes <- read_tsv("all_BLAST_results.tsv", col_names = FALSE) %>%
   select(qseqid = X1, qseqs_length = X2) %>%
   mutate(
     # harmonise dataset names, then pull the pieces out of the sequence name
     qseqid    = gsub("BWplate", "Garden", qseqid),
     qseqid    = gsub("day", "Lakes", qseqid),
-    dataset   = str_extract(qseqid, "Lakes[0-9]|Garden[0-9]"),
+    dataset   = str_extract(qseqid, "Lakes[0-9]|Gardens[0-9]"),
     readcount = as.numeric(str_extract(qseqid, "(?<=readcount_)[0-9]+")),
 
     # adapters are repeated per dataset, so pasting the dataset on keeps samples distinct
