@@ -89,7 +89,6 @@ all_BLAST_barcodes <- read_tsv("all_BLAST_results.tsv", col_names = F) %>%
   ) %>%
   dplyr::mutate(
     dataset = str_extract(qseqid, "Lakes[0-9]|Gardens[0-9]"),
-    #sseqid = gsub("^[^|]*\\|([^|]*)\\|.*$", "\\1", sseqid),
     readcount = gsub("readcount_", "", (str_extract(
       qseqid, "readcount_[0-9]+"
     ))),
@@ -152,6 +151,8 @@ lca_per_query <- all_BLAST_barcodes %>%
 
 
 lca_per_query %>% filter(taxon_grouped == "off-target") %>% as.data.frame() %>% View()
+
+off_target_simplified <-lca_per_query %>% filter(taxon_grouped == "off-target") %>% select(qseqid, sample, primer_set, barcode, primer_barcode, expected_taxon, kingdom_domain, phylum, class, order, taxon_grouped)
 ```
 
 
@@ -279,6 +280,30 @@ ggsave(
   width = 3,
   height = 3
 )
+```
+```{r}
+percentage_maxrc <-
+  left_join(sum_contigs, sum_contigs_maxrc, by = "primer_barcode") %>% 
+  dplyr::rename("sum_contigs" = total.x, "maxrc" = total.y) %>% 
+  mutate(`Max read count` = signif((maxrc/sum_contigs)*100, digits = 3),
+         `Remaining contigs` = 100-`Max read count`) %>%
+  select(primer_barcode, `Max read count`, `Remaining contigs`) %>% 
+  reshape2::melt("primer_barcode") %>% 
+  mutate(label = paste0(value, "%"))
+
+ggplot(percentage_maxrc, aes(x = "", y = value, fill = variable)) +
+  geom_col() +
+  coord_polar(theta = "y")+
+  theme_classic()+
+  facet_wrap(~primer_barcode, nrow = 1)+
+  geom_text(aes(label = label),
+            position = position_stack(vjust = 0.5),
+            size = 2.5) +
+  scale_fill_paletteer_d("ggsci::alternating_igv")+
+  theme(axis.text= element_blank(),
+        axis.ticks = element_blank(),
+        axis.title = element_blank(),
+        legend.position = "bottom")
 ```
 
 # lollipops
@@ -427,6 +452,18 @@ lca_per_query %>%
   scale_fill_manual(values = chosen_level_colours) +
   facet_wrap(vars(primer_set, barcode), scales = "free_x") +
   labs(x = "Taxon sampled", y = "Contigs", fill = "Taxon", title = "Only keeping max read count contig per sample per barcode") +
+  theme_classic(base_size = 7) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+off_target_simplified %>%
+  distinct(qseqid, primer_barcode, .keep_all = TRUE) %>%
+  filter(!is.na(expected_taxon)) %>%
+  count(primer_set, barcode, expected_taxon, kingdom_domain, phylum, name = "n_contigs") %>%
+  ggplot(aes(x = expected_taxon, y = n_contigs, fill = kingdom_domain)) +
+  geom_col(width = 0.7, position = "fill") +
+  facet_wrap(vars(primer_set, barcode), scales = "free_x") +
+  scale_fill_paletteer_d("palettetown::clefairy")+
+    labs(x = "Taxon sampled", y = "Contigs", fill = "Taxon", title = "off-target kingdom/domains") +
   theme_classic(base_size = 7) +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 
