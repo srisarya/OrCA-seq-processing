@@ -49,6 +49,12 @@ A Snakemake-based workflow for processing COI/28S/18S amplicon data locally!
    chmod +x scripts/auxiliary_code/amplicon_sorter.py
    ```
 
+4. **Install barbell!**
+   ```
+   # in the mainrepo directory, run:
+   bash scripts/auxiliary_code/install_barbell.sh git:671cab1a barbell_git_671cab1a
+   ```
+
 **Your directory structure should look like:**
    ```
    OrCA-seq-processing/
@@ -57,12 +63,15 @@ A Snakemake-based workflow for processing COI/28S/18S amplicon data locally!
    │   └── config_for_dataset.yaml
    ├── envs/
    │   ├── barbell.yaml
-   |   ├── barbell.post-deploy.sh # since barbell installation is more robust with rust through cargo
    │   ├── cutadapt.yaml
    │   ├── amplicon_sorter.yaml
    │   ├── blast.yaml
    │   └── pybarrnap.yaml
    ├── adapters_primers/
+   ├── barbell_git_671cab1a/
+   │   ├── bin/barbell
+   │   ├── .crates.toml
+   │   └── .crates2.json
    ├── scripts/
    │   ├── auxiliary_code/
    │   │   ├── amplicon_sorter.py
@@ -233,7 +242,7 @@ snakemake -c 4 --rerun-incomplete
 - **Adapter sequences** must match your exact wet-lab protocol. Check `adapters_primers/` files.
 - **Primer sequences** should be 5'→3' orientation. Use `seqkit seq -r` to reverse-complement if needed before using.
 - **M13 sequences** are provided in both orientations so the search doesn't go for 'both' strands, but searches all options. 
-- **Size filters** (min/max amplicon size) are optional but recommended for specificity.
+- **Size filters** (min/max amplicon size) are optional but recommended for amplicon specificity.
 - **Multiple dataset runs** can be done in separate directories using different configs.
 - The workflow is **idempotent**: re-running with `--rerun-incomplete` will skip completed steps.
 

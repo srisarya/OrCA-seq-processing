@@ -4,12 +4,6 @@ channels:
   - bioconda
   - nodefaults
 dependencies:
-  - rust
-  - git
-  - c-compiler
-  - cxx-compiler
-  - make
-  - gzip
-  - cmake
   - python>=3.10
   - seqkit
+  - gzip

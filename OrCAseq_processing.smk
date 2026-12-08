@@ -12,7 +12,6 @@ configfile: "config.yaml"
 # ----------------------------------------
 # Configuration
 # ----------------------------------------
-DATASET_NAME = config.get("dataset_name", "dataset")
 RAW_READS = config.get("raw_reads", "raw_reads")
 WORK_DIR = config.get("work_dir", "results")
 os.makedirs(WORK_DIR, exist_ok=True)
@@ -69,6 +68,9 @@ PARAM_DEFAULTS = {
 SP5_ADAPTERS = config.get("sp5_adapters", PARAM_DEFAULTS["sp5_adapters"])
 SP27_ADAPTERS = config.get("sp27_adapters", PARAM_DEFAULTS["sp27_adapters"])
 BARBELL_MAKE_FILTERS = config.get("barbell_make_filters", PARAM_DEFAULTS["barbell_make_filters"])
+BARBELL_BIN = str(Path(config.get("barbell_bin", "~/barbell_native/bin/barbell")).expanduser())
+if not os.access(BARBELL_BIN, os.X_OK):
+    raise FileNotFoundError(f"barbell binary not found or not executable: {BARBELL_BIN}")
 BARBELL_N_PATTERNS = config.get("barbell_n_patterns", PARAM_DEFAULTS["barbell_n_patterns"])
 BARBELL_THREADS = config.get("barbell_threads", PARAM_DEFAULTS["barbell_threads"])
 REMOVE_M13 = bool(config.get("remove_m13", True))
@@ -258,7 +260,7 @@ if not COMBOS:
     raise ValueError(f"No adapter combinations found in {SP5_ADAPTERS} / {SP27_ADAPTERS}")
 
 SP27_FASTQ_OUTPUTS = [
-    f"{WORK_DIR}/barbell/{{sample}}/demux_M13_filtered/{combo}_{DATASET_NAME}.fastq.gz"
+    f"{WORK_DIR}/barbell/{{sample}}/demux_M13_filtered/{combo}_{{sample}}.fastq.gz"
     for combo in COMBOS
 ]
 
@@ -344,6 +346,7 @@ rule barbell_filter:
         filters=f"{WORK_DIR}/barbell/{{sample}}/filters.txt",
         filtered=f"{WORK_DIR}/barbell/{{sample}}/filtered.tsv"
     params:
+        barbell=BARBELL_BIN,
         sp5=SP5_ADAPTERS,
         sp27=SP27_ADAPTERS,
         make_filters=BARBELL_MAKE_FILTERS,
@@ -360,17 +363,17 @@ rule barbell_filter:
         mkdir -p "$(dirname "{output.annotate}")" "$(dirname "{log}")"
         : > "{log}"
 
-        barbell annotate -i "{input.fastq}" -t {threads} -o "{output.annotate}" \
+        "{params.barbell}" annotate -i "{input.fastq}" -t {threads} -o "{output.annotate}" \
             -b Ftag,Rtag -q "{params.sp5},{params.sp27}" --verbose \
             >> "{log}" 2>&1
 
-        barbell inspect -i "{output.annotate}" -n {params.n_patterns} \
+        "{params.barbell}" inspect -i "{output.annotate}" -n {params.n_patterns} \
             > "{output.patterns}" 2>> "{log}"
 
         python "{params.make_filters}" "{output.patterns}" \
             -o "{output.filters}" >> "{log}" 2>&1
 
-        barbell filter -i "{output.annotate}" -o "{output.filtered}" \
+        "{params.barbell}" filter -i "{output.annotate}" -o "{output.filtered}" \
             -f "{output.filters}" >> "{log}" 2>&1
         """
 
@@ -386,6 +389,7 @@ rule barbell_trim:
         fastqs=SP27_FASTQ_OUTPUTS,
         m13_summary=f"{WORK_DIR}/barbell/{{sample}}/m13_filter_summary.tsv"
     params:
+        barbell=BARBELL_BIN,
         demux_dir=lambda wc: f"{WORK_DIR}/barbell/{wc.sample}/demuxed",
         sp5_ids=" ".join(SP5_IDENTIFIERS),
         sp27_ids=" ".join(SP27_IDENTIFIERS),
@@ -408,16 +412,17 @@ rule barbell_trim:
         trap 'rm -rf "$tmp"' EXIT
         printf "file\treads_in\treads_removed\treads_out\n" > "{output.m13_summary}"
 
-        barbell trim --sort-labels --flip --no-orientation \
+        # clear leftovers from earlier runs so stale reads are never picked up
+        rm -f "{params.demux_dir}"/*.trimmed.fastq
+
+        "{params.barbell}" trim --sort-labels --flip --no-orientation \
             -i "{input.filtered}" -r "{input.fastq}" \
             -o "{params.demux_dir}/" >> "{log}" 2>&1
 
-        # barbell names files SP27_xxx__SP5_yyy.trimmed.fastq (uncompressed);
-        # combos with no reads get a valid empty .fastq.gz
         for sp27 in {params.sp27_ids}; do
             for sp5 in {params.sp5_ids}; do
                 src="{params.demux_dir}/${{sp27}}__${{sp5}}.trimmed.fastq"
-                name="${{sp27}}_${{sp5}}_{DATASET_NAME}.fastq.gz"
+                name="${{sp27}}_${{sp5}}_{wildcards.sample}.fastq.gz"
                 dest="$outdir/$name"
 
                 if [ ! -f "$src" ]; then
@@ -431,10 +436,9 @@ rule barbell_trim:
                 n_rm=0
 
                 if [ "{params.remove_m13}" = "1" ]; then
-                    # IDs of reads containing any M13 motif (plus strand; revcomps listed explicitly)
                     seqkit locate -j {threads} -P -m {params.mm} -f "{input.m13}" "$src" \
                         | tail -n +2 | cut -f1 | sort -u > "$tmp/ids.txt"
-                    n_rm=$(wc -l < "$tmp/ids.txt")
+                    n_rm=$(( $(wc -l < "$tmp/ids.txt") ))
                 fi
 
                 if [ "$n_rm" -gt 0 ]; then
@@ -442,9 +446,9 @@ rule barbell_trim:
                 else
                     gzip -c "$src" > "$dest"
                 fi
-                rm -f "$src"
 
-                n_out=$(( $(zcat "$dest" | wc -l) / 4 ))
+                # gzip -dc rather than zcat: macOS zcat expects .Z files
+                n_out=$(( $(gzip -dc "$dest" | wc -l) / 4 ))
                 printf "%s\t%s\t%s\t%s\n" "$name" "$n_in" "$n_rm" "$n_out" >> "{output.m13_summary}"
             done
         done
@@ -466,7 +470,7 @@ rule amplicon_sorter:
             "barbell", 
             wc.sample, 
             "demux_M13_filtered",
-            f"{wc.combo}_{DATASET_NAME}.fastq.gz"
+            f"{wc.combo}_{wc.sample}.fastq.gz"
         )
 
     params:
@@ -528,7 +532,7 @@ rule amplicon_sorter:
         fi
 
         awk -v combo="{wildcards.combo}" \
-            -v dataset="{DATASET_NAME}" \
+            -v dataset="{wildcards.sample}" \
             -v label="{wildcards.sample}" \
             '
         /^>/ {{

@@ -17,12 +17,11 @@ work_dir: "results_all_experimental_data_v2_keepbarbellintermediates" # All outp
 
 # Adapter file paths (relative to repo root)
 sp5_adapters: "adapters_primers/M13_amplicon_indices_forward.fa"
-# Only the SP27 indices actually used are listed in this file. In our study we
-# used a 96-well plate (SP5 across the 12 columns, SP27 down the 8 rows), so
-# SP27_009-012 are excluded from it and no `invalid_sp27` list is needed.
+# Only the SP27 indices actually used are listed in this file. In our study we used a 96-well plate (SP5 across the 12 columns, SP27 down the 8 rows), so SP27_009-012 are excluded from it and no `invalid_sp27` list is needed.
 sp27_adapters: "adapters_primers/M13_amplicon_indices_reverse_valid.fa"
 
 # Barbell filter-generation script (relative to repo root, or an absolute path)
+barbell_bin: barbell_git_671cab1a/bin/barbell # make sure to install barbell first using the aux code!!
 barbell_make_filters: "scripts/auxiliary_code/make_filters.py"
 
 # Remove reads containing M13 tags after demultiplexing, to remove partial primer-dimers from amplification
