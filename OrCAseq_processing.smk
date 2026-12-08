@@ -258,7 +258,7 @@ if not COMBOS:
     raise ValueError(f"No adapter combinations found in {SP5_ADAPTERS} / {SP27_ADAPTERS}")
 
 SP27_FASTQ_OUTPUTS = [
-    f"{WORK_DIR}/barbell/{{sample}}/demuxed/{combo}_{DATASET_NAME}.fastq.gz"
+    f"{WORK_DIR}/barbell/{{sample}}/demux_M13_filtered/{combo}_{DATASET_NAME}.fastq.gz"
     for combo in COMBOS
 ]
 
@@ -355,7 +355,7 @@ rule barbell_filter:
     log:
         f"{WORK_DIR}/logs/barbell_filter_{{sample}}.log"
     shell:
-        """
+        r"""
         set -euo pipefail
         mkdir -p "$(dirname "{output.annotate}")" "$(dirname "{log}")"
         : > "{log}"
@@ -386,7 +386,7 @@ rule barbell_trim:
         fastqs=SP27_FASTQ_OUTPUTS,
         m13_summary=f"{WORK_DIR}/barbell/{{sample}}/m13_filter_summary.tsv"
     params:
-        trim_dir=lambda wc: f"{WORK_DIR}/barbell/{wc.sample}/demuxed_trimmed",
+        demux_dir=lambda wc: f"{WORK_DIR}/barbell/{wc.sample}/demuxed",
         sp5_ids=" ".join(SP5_IDENTIFIERS),
         sp27_ids=" ".join(SP27_IDENTIFIERS),
         remove_m13="1" if REMOVE_M13 else "0",
@@ -402,7 +402,7 @@ rule barbell_trim:
         r"""
         set -euo pipefail
         outdir="$(dirname "{output.fastqs[0]}")"
-        mkdir -p "$outdir" "{params.trim_dir}" "$(dirname "{log}")"
+        mkdir -p "$outdir" "{params.demux_dir}" "$(dirname "{log}")"
         : > "{log}"
         tmp="$(mktemp -d)"
         trap 'rm -rf "$tmp"' EXIT
@@ -410,13 +410,13 @@ rule barbell_trim:
 
         barbell trim --sort-labels --flip --no-orientation \
             -i "{input.filtered}" -r "{input.fastq}" \
-            -o "{params.trim_dir}/" >> "{log}" 2>&1
+            -o "{params.demux_dir}/" >> "{log}" 2>&1
 
         # barbell names files SP27_xxx__SP5_yyy.trimmed.fastq (uncompressed);
         # combos with no reads get a valid empty .fastq.gz
         for sp27 in {params.sp27_ids}; do
             for sp5 in {params.sp5_ids}; do
-                src="{params.trim_dir}/${{sp27}}__${{sp5}}.trimmed.fastq"
+                src="{params.demux_dir}/${{sp27}}__${{sp5}}.trimmed.fastq"
                 name="${{sp27}}_${{sp5}}_{DATASET_NAME}.fastq.gz"
                 dest="$outdir/$name"
 
@@ -462,12 +462,13 @@ rule amplicon_sorter:
     """
     input:
         fastq=lambda wc: os.path.join(
-            WORK_DIR,
-            "barbell",
-            wc.sample,
-            "demuxed",
+            WORK_DIR, 
+            "barbell", 
+            wc.sample, 
+            "demux_M13_filtered",
             f"{wc.combo}_{DATASET_NAME}.fastq.gz"
         )
+
     params:
         min_flag=lambda wc: (
             f"-min {AMPLICON_SIZE_LIMITS[wc.amplicon_type]['min_size']}"
