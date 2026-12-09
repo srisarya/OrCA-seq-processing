@@ -13,7 +13,7 @@ mac: false
 
 # Input/Output directories
 raw_reads: "input_reads_all_experimental" # Directory containing input FASTQ files
-work_dir: "results_all_experimental_data_v2_keepbarbellintermediates" # All outputs go here
+work_dir: "results_all_experimental_data_v3_lengthbasedM13removal" # All outputs go here
 
 # Adapter file paths (relative to repo root)
 sp5_adapters: "adapters_primers/M13_amplicon_indices_forward.fa"
@@ -46,7 +46,7 @@ run_round2: false
 amplicon_types:
   rRNAs:
     min_size: 1000
-    max_size: 3500
+    max_size: 5000
   COIs:
     min_size: 300
     max_size: 900

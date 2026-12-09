@@ -67,18 +67,23 @@ PARAM_DEFAULTS = {
 
 SP5_ADAPTERS = config.get("sp5_adapters", PARAM_DEFAULTS["sp5_adapters"])
 SP27_ADAPTERS = config.get("sp27_adapters", PARAM_DEFAULTS["sp27_adapters"])
+
 BARBELL_MAKE_FILTERS = config.get("barbell_make_filters", PARAM_DEFAULTS["barbell_make_filters"])
 BARBELL_BIN = str(Path(config.get("barbell_bin", "~/barbell_native/bin/barbell")).expanduser())
 if not os.access(BARBELL_BIN, os.X_OK):
     raise FileNotFoundError(f"barbell binary not found or not executable: {BARBELL_BIN}")
 BARBELL_N_PATTERNS = config.get("barbell_n_patterns", PARAM_DEFAULTS["barbell_n_patterns"])
 BARBELL_THREADS = config.get("barbell_threads", PARAM_DEFAULTS["barbell_threads"])
+
 REMOVE_M13 = bool(config.get("remove_m13", True))
 M13_MISMATCHES = int(config.get("m13_mismatches", 1))
 M13_THREADS = int(config.get("m13_filter_threads", 4))
 M13_FASTA = config.get("m13_fasta", "adapters_primers/M13_segment_only.fa")
 if REMOVE_M13 and not Path(M13_FASTA).exists():
     raise FileNotFoundError(f"M13 motif file not found: {M13_FASTA}")
+M13_LENGTH_CUTOFF = int(config.get("m13_length_cutoff", 1000))   # bp; reads < cutoff are "short"
+M13_END_FRACTION = float(config.get("m13_end_fraction", 0.10))   # long reads: check first 10% of read
+
 AS_THREADS = config.get("amplicon_sorter_threads", PARAM_DEFAULTS["amplicon_sorter_threads"])
 PRIMER_REMOVAL_THREADS = config.get("primer_removal_threads", PARAM_DEFAULTS["primer_removal_threads"])
 pybarrnap_THREADS = config.get("pybarrnap_threads", PARAM_DEFAULTS["pybarrnap_threads"])
@@ -259,8 +264,9 @@ COMBOS = [f"{sp27}_{sp5}" for sp27 in SP27_IDENTIFIERS for sp5 in SP5_IDENTIFIER
 if not COMBOS:
     raise ValueError(f"No adapter combinations found in {SP5_ADAPTERS} / {SP27_ADAPTERS}")
 
-SP27_FASTQ_OUTPUTS = [
-    f"{WORK_DIR}/barbell/{{sample}}/demux_M13_filtered/{combo}_{{sample}}.fastq.gz"
+# Raw demuxed + renamed reads (output of barbell_trim, input of m13_filter)
+DEMUX_RAW_OUTPUTS = [
+    f"{WORK_DIR}/barbell/{{sample}}/demuxed_renamed/{combo}_{{sample}}.fastq.gz"
     for combo in COMBOS
 ]
 
@@ -378,26 +384,21 @@ rule barbell_filter:
         """
 
 # ----------------------------------------
-# 2: Barbell trim + rename to {combo}_{DATASET}.fastq.gz
+# 2: Barbell trim + rename to {combo}_{sample}.fastq.gz (no M13 filtering)
 # ----------------------------------------
 rule barbell_trim:
     input:
         fastq=lambda wc: str(sample_fastq_path(wc.sample)),
-        filtered=f"{WORK_DIR}/barbell/{{sample}}/filtered.tsv",
-        m13=[M13_FASTA] if REMOVE_M13 else []
+        filtered=f"{WORK_DIR}/barbell/{{sample}}/filtered.tsv"
     output:
-        fastqs=SP27_FASTQ_OUTPUTS,
-        m13_summary=f"{WORK_DIR}/barbell/{{sample}}/m13_filter_summary.tsv"
+        fastqs=DEMUX_RAW_OUTPUTS
     params:
         barbell=BARBELL_BIN,
         demux_dir=lambda wc: f"{WORK_DIR}/barbell/{wc.sample}/demuxed",
         sp5_ids=" ".join(SP5_IDENTIFIERS),
-        sp27_ids=" ".join(SP27_IDENTIFIERS),
-        remove_m13="1" if REMOVE_M13 else "0",
-        mm=M13_MISMATCHES,
-        m13_fasta=M13_FASTA
+        sp27_ids=" ".join(SP27_IDENTIFIERS)
     threads:
-        M13_THREADS
+        1
     conda:
         "envs/barbell.yaml"
     log:
@@ -408,9 +409,6 @@ rule barbell_trim:
         outdir="$(dirname "{output.fastqs[0]}")"
         mkdir -p "$outdir" "{params.demux_dir}" "$(dirname "{log}")"
         : > "{log}"
-        tmp="$(mktemp -d)"
-        trap 'rm -rf "$tmp"' EXIT
-        printf "file\treads_in\treads_removed\treads_out\n" > "{output.m13_summary}"
 
         # clear leftovers from earlier runs so stale reads are never picked up
         rm -f "{params.demux_dir}"/*.trimmed.fastq
@@ -422,37 +420,106 @@ rule barbell_trim:
         for sp27 in {params.sp27_ids}; do
             for sp5 in {params.sp5_ids}; do
                 src="{params.demux_dir}/${{sp27}}__${{sp5}}.trimmed.fastq"
-                name="${{sp27}}_${{sp5}}_{wildcards.sample}.fastq.gz"
-                dest="$outdir/$name"
+                dest="$outdir/${{sp27}}_${{sp5}}_{wildcards.sample}.fastq.gz"
 
-                if [ ! -f "$src" ]; then
+                if [ -f "$src" ]; then
+                    gzip -c "$src" > "$dest"
+                else
                     echo "no reads: ${{sp27}}_${{sp5}}" >> "{log}"
                     : | gzip -c > "$dest"
-                    printf "%s\t0\t0\t0\n" "$name" >> "{output.m13_summary}"
-                    continue
                 fi
-
-                n_in=$(( $(wc -l < "$src") / 4 ))
-                n_rm=0
-
-                if [ "{params.remove_m13}" = "1" ]; then
-                    seqkit locate -j {threads} -P -m {params.mm} -f "{input.m13}" "$src" \
-                        | tail -n +2 | cut -f1 | sort -u > "$tmp/ids.txt"
-                    n_rm=$(( $(wc -l < "$tmp/ids.txt") ))
-                fi
-
-                if [ "$n_rm" -gt 0 ]; then
-                    seqkit grep -j {threads} -v -f "$tmp/ids.txt" "$src" -o "$dest" >> "{log}" 2>&1
-                else
-                    gzip -c "$src" > "$dest"
-                fi
-
-                # gzip -dc rather than zcat: macOS zcat expects .Z files
-                n_out=$(( $(gzip -dc "$dest" | wc -l) / 4 ))
-                printf "%s\t%s\t%s\t%s\n" "$name" "$n_in" "$n_rm" "$n_out" >> "{output.m13_summary}"
             done
         done
         """
+
+
+# ----------------------------------------
+# 2.1: M13 filter (length-aware), one job per (sample, combo)
+#   - reads <  cutoff bp : drop if M13 is found anywhere
+#   - reads >= cutoff bp : drop only if an M13 match starts within the
+#                          first M13_END_FRACTION of the read
+# ----------------------------------------
+rule m13_filter:
+    input:
+        fastq=f"{WORK_DIR}/barbell/{{sample}}/demuxed_renamed/{{combo}}_{{sample}}.fastq.gz",
+        m13=[M13_FASTA] if REMOVE_M13 else []
+    output:
+        fastq=f"{WORK_DIR}/barbell/{{sample}}/demux_M13_filtered/{{combo}}_{{sample}}.fastq.gz",
+        summary=f"{WORK_DIR}/barbell/{{sample}}/m13_summary/{{combo}}_m13_filter_summary.tsv"
+    params:
+        remove_m13="1" if REMOVE_M13 else "0",
+        mm=M13_MISMATCHES,
+        cutoff=M13_LENGTH_CUTOFF,
+        frac=M13_END_FRACTION
+    threads:
+        M13_THREADS
+    conda:
+        "envs/barbell.yaml"
+    log:
+        f"{WORK_DIR}/logs/m13_filter_{{sample}}_{{combo}}.log"
+    shell:
+        r"""
+        set -euo pipefail
+        mkdir -p "$(dirname "{output.fastq}")" "$(dirname "{output.summary}")" "$(dirname "{log}")"
+        : > "{log}"
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+
+        name="$(basename "{output.fastq}")"
+        printf "file\treads_in\treads_short\treads_long\tremoved_short\tremoved_long\treads_out\n" \
+            > "{output.summary}"
+
+        # read ID + length for every read
+        seqkit fx2tab -n -i -l -j {threads} "{input.fastq}" > "$tmp/lens.tsv"
+        # $(( )) strips the space padding macOS wc -l adds
+        n_in=$(( $(wc -l < "$tmp/lens.tsv") ))
+
+        if [ "$n_in" -eq 0 ]; then
+            echo "no reads: {wildcards.combo}" >> "{log}"
+            : | gzip -c > "{output.fastq}"
+            printf "%s\t0\t0\t0\t0\t0\t0\n" "$name" >> "{output.summary}"
+            exit 0
+        fi
+
+        n_short=$(( $(awk -F'\t' -v c={params.cutoff} '$2 < c' "$tmp/lens.tsv" | wc -l) ))
+        n_long=$(( n_in - n_short ))
+        : > "$tmp/ids.txt"
+        : > "$tmp/flagged.tsv"
+
+        if [ "{params.remove_m13}" = "1" ]; then
+            # columns kept from seqkit locate: seqID (1), start (5; 1-based)
+            seqkit locate -j {threads} -P -m {params.mm} -f "{input.m13}" "{input.fastq}" \
+                | tail -n +2 | cut -f1,5 > "$tmp/hits.tsv" || true
+
+            # emit "<id>\tS" (short read with any M13) or "<id>\tL" (long read with
+            # M13 starting in the first fraction of the read)
+            awk -F'\t' -v c={params.cutoff} -v f={params.frac} '
+                NR == FNR {{ len[$1] = $2; next }}
+                {{
+                    if (len[$1] < c)              print $1 "\tS"
+                    else if ($2 <= f * len[$1])   print $1 "\tL"
+                }}
+            ' "$tmp/lens.tsv" "$tmp/hits.tsv" | sort -u > "$tmp/flagged.tsv"
+
+            cut -f1 "$tmp/flagged.tsv" | sort -u > "$tmp/ids.txt"
+        fi
+
+        rm_short=$(( $(awk -F'\t' '$2 == "S"' "$tmp/flagged.tsv" | wc -l) ))
+        rm_long=$(( $(awk -F'\t' '$2 == "L"' "$tmp/flagged.tsv" | wc -l) ))
+
+        if [ -s "$tmp/ids.txt" ]; then
+            seqkit grep -j {threads} -v -f "$tmp/ids.txt" "{input.fastq}" -o "{output.fastq}" >> "{log}" 2>&1
+        else
+            cp "{input.fastq}" "{output.fastq}"
+        fi
+
+        # gzip -dc rather than zcat: macOS zcat expects .Z files
+        n_out=$(( $(gzip -dc "{output.fastq}" | wc -l) / 4 ))
+        printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+            "$name" "$n_in" "$n_short" "$n_long" "$rm_short" "$rm_long" "$n_out" >> "{output.summary}"
+        """
+
+
 # ----------------------------------------
 # 3: AmpliconSorter
 # ----------------------------------------
