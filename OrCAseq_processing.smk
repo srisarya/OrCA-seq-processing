@@ -384,7 +384,7 @@ rule barbell_filter:
         """
 
 # ----------------------------------------
-# 2: Barbell trim + rename to {combo}_{sample}.fastq.gz (no M13 filtering)
+# 2a: Barbell trim + rename to {combo}_{sample}.fastq.gz (no M13 filtering)
 # ----------------------------------------
 rule barbell_trim:
     input:
@@ -434,7 +434,7 @@ rule barbell_trim:
 
 
 # ----------------------------------------
-# 2.1: M13 filter (length-aware), one job per (sample, combo)
+# 2b: M13 filter (length-aware), one job per (sample, combo)
 #   - reads <  cutoff bp : drop if M13 is found anywhere
 #   - reads >= cutoff bp : drop only if an M13 match starts within the
 #                          first M13_END_FRACTION of the read
@@ -442,7 +442,8 @@ rule barbell_trim:
 rule m13_filter:
     input:
         fastq=f"{WORK_DIR}/barbell/{{sample}}/demuxed_renamed/{{combo}}_{{sample}}.fastq.gz",
-        m13=[M13_FASTA] if REMOVE_M13 else []
+        m13=[M13_FASTA] if REMOVE_M13 else [],
+        flagger="scripts/auxiliary_code/m13_flag_reads.py"
     output:
         fastq=f"{WORK_DIR}/barbell/{{sample}}/demux_M13_filtered/{{combo}}_{{sample}}.fastq.gz",
         summary=f"{WORK_DIR}/barbell/{{sample}}/m13_summary/{{combo}}_m13_filter_summary.tsv"
@@ -481,31 +482,19 @@ rule m13_filter:
             exit 0
         fi
 
-        n_short=$(( $(awk -F'\t' -v c={params.cutoff} '$2 < c' "$tmp/lens.tsv" | wc -l) ))
-        n_long=$(( n_in - n_short ))
-        : > "$tmp/ids.txt"
-        : > "$tmp/flagged.tsv"
-
+        # M13 hits: seqID (col 1), start (col 5; 1-based). Stays empty if M13 removal is off.
+        : > "$tmp/hits.tsv"
         if [ "{params.remove_m13}" = "1" ]; then
-            # columns kept from seqkit locate: seqID (1), start (5; 1-based)
             seqkit locate -j {threads} -P -m {params.mm} -f "{input.m13}" "{input.fastq}" \
-                | tail -n +2 | cut -f1,5 > "$tmp/hits.tsv" || true
-
-            # emit "<id>\tS" (short read with any M13) or "<id>\tL" (long read with
-            # M13 starting in the first fraction of the read)
-            awk -F'\t' -v c={params.cutoff} -v f={params.frac} '
-                NR == FNR {{ len[$1] = $2; next }}
-                {{
-                    if (len[$1] < c)              print $1 "\tS"
-                    else if ($2 <= f * len[$1])   print $1 "\tL"
-                }}
-            ' "$tmp/lens.tsv" "$tmp/hits.tsv" | sort -u > "$tmp/flagged.tsv"
-
-            cut -f1 "$tmp/flagged.tsv" | sort -u > "$tmp/ids.txt"
+                | tail -n +2 | cut -f1,5,6 > "$tmp/hits.tsv" || true
         fi
 
-        rm_short=$(( $(awk -F'\t' '$2 == "S"' "$tmp/flagged.tsv" | wc -l) ))
-        rm_long=$(( $(awk -F'\t' '$2 == "L"' "$tmp/flagged.tsv" | wc -l) ))
+        # length-aware flagging (short: any hit; long: hit in first fraction of read)
+        python "{input.flagger}" \
+            --lens "$tmp/lens.tsv" --hits "$tmp/hits.tsv" \
+            --cutoff {params.cutoff} --frac {params.frac} \
+            --ids-out "$tmp/ids.txt" --counts-out "$tmp/counts.tsv" >> "{log}" 2>&1
+        read -r n_short n_long rm_short rm_long < "$tmp/counts.tsv"
 
         if [ -s "$tmp/ids.txt" ]; then
             seqkit grep -j {threads} -v -f "$tmp/ids.txt" "{input.fastq}" -o "{output.fastq}" >> "{log}" 2>&1
