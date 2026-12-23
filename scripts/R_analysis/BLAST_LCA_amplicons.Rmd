@@ -52,6 +52,14 @@ barcode_colours <- c("maroon4",
                      "lightskyblue",
                      "olivedrab1",
                      "darkolivegreen")
+
+primer_names <- c("SSU_F04" = "18S+ fwd", 
+                  "28S_3RC" = "18S+ rev",
+                  "F63.2"   = "28S fwd",  
+                  "R3264.2" = "28S rev",
+                  "jgLCO1490" = "Moorea fwd",
+                  "COI-Sauron-S878" = "Sauron fwd",
+                  "jgHCO2198" = "COI rvs")
 ```
 
 # loading in data
@@ -88,6 +96,7 @@ all_BLAST_barcodes <- read_tsv("all_BLAST_results.tsv", col_names = F) %>%
     percID = X6
   ) %>%
   dplyr::mutate(
+    clean_contig = ifelse(str_detect(qseqid, "::"), str_extract(qseqid, "(?<=::)[^:]+"), qseqid),
     dataset = str_extract(qseqid, "Lakes[0-9]|Gardens[0-9]"),
     readcount = gsub("readcount_", "", (str_extract(
       qseqid, "readcount_[0-9]+"
@@ -100,13 +109,13 @@ all_BLAST_barcodes <- read_tsv("all_BLAST_results.tsv", col_names = F) %>%
       grepl("18S", qseqid) ~ "18S",
       TRUE ~ "COI"
     ),
+    subset = ifelse(barcode == "COI", "COI", "RNA"),
     primer_set = case_when(
       # which primers were used?
       barcode == "COI" & qseqs_length <= 499 ~ "Sauron",
       barcode == "COI" & qseqs_length >= 500 ~ "Moorea",
-      barcode == "28S" & qseqs_length <= 2499 ~ "18S+",
-      barcode == "28S" &
-        qseqs_length >= 2500 ~ "28S_solo",
+      barcode == "28S" & qseqs_length <= 1499 ~ "18S+",
+      barcode == "28S" & qseqs_length >= 1500 ~ "28S_solo",
       barcode == "18S" ~ "18S+",
       TRUE ~ "?"
     ),
@@ -115,68 +124,113 @@ all_BLAST_barcodes <- read_tsv("all_BLAST_results.tsv", col_names = F) %>%
   left_join(., all_taxonomy, by  = c("sseqid" = "id"))
 
 ```
+# define primers in primer_barcodes
+```{r}
+summarise_primer_hits <- function(path) {
+  read_tsv(path) %>%
+    mutate(primer = factor(primer_names[sub("\\|.*", "", patternName)],
+                           levels = primer_names),
+           subset = ifelse(grepl("Sauron|Moorea|COI", primer), "COI", "RNA")) %>%
+    group_by(seqID, subset) %>%
+    summarise(type = paste(sort(unique(primer)), collapse = " + "),
+              .groups = "drop")
+}
+
+primers_per_contig <- c(
+  "amplicons_COI_primer_hits.tsv",
+  "amplicons_RNA_primer_hits.tsv"
+) %>%
+  map(summarise_primer_hits) %>%
+  list_rbind()
+```
+
+
 
 # get lca from taxonomy
 
 ```{r}
 ranks <- c("kingdom_domain", "phylum", "class", "order", "family", "genus")
 
-tax_cols <- intersect(c("kingdom_domain", "phylum", "class", "order", "family", "genus", "species"),
-                      names(all_BLAST_barcodes))
-
-lca_per_query <- all_BLAST_barcodes %>%
-  group_by(qseqid, qseqs_length, readcount, dataset, sample, barcode, primer_set, expected_taxon, primer_barcode) %>%
-  group_modify(~ {
-    lineage <- setNames(rep(NA_character_, length(tax_cols)), tax_cols)
-    for (r in tax_cols) {
-      v <- unique(na.omit(.x[[r]]))
-      if (length(v) != 1) break
-      lineage[r] <- v
-    }
-    resolved <- names(lineage)[!is.na(lineage)]
-    as_tibble_row(lineage) %>%
-      mutate(lca      = if (length(resolved)) lineage[[tail(resolved, 1)]] else NA_character_,
-             lca_rank = if (length(resolved)) tail(resolved, 1) else NA_character_,
-             n_hits   = nrow(.x))
+all_BLAST_barcodes_taxonomy_lca <- all_BLAST_barcodes %>%
+  group_by(qseqid) %>%
+  mutate(lca = {
+    agreed <- sapply(ranks, 
+                     function(col) {
+      vals <- unique(na.omit(get(col)))
+      if (length(vals) == 1)
+        vals
+      else
+        NA_character_
+    })
+    lca <- tail(agreed[!is.na(agreed)], 1)
+    if (length(lca) == 0)
+      NA_character_
+    else
+      as.character(lca)
   }) %>%
-  ungroup()%>%
-  mutate(taxon_grouped = case_when(
-    order %in% c("Diplostraca", "Anomopoda") ~ "Cladocera",
-    order %in% c("Trombidiformes", "Sarcoptiformes", "Mesostigmata", "Ixodida", "Holothyrida", "Opilioacarida")  ~ "Acari",
-    order %in% c("Podocopida") ~ "Ostracoda",
-    phylum %in% expected_taxon ~ phylum,
-    class  %in% expected_taxon  ~ class,
-    TRUE ~ "off-target"
-  ))
+  ungroup() %>%
+  rowwise() %>%
+  mutate(matching_rank = {
+    tax_values <- ranks
+    rank_names <- ranks
+    match_idx <- which(!is.na(tax_values) & 
+                         tax_values == lca)
+    if (length(match_idx) > 0)
+      rank_names[match_idx[1]]
+    else
+      NA_character_
+  }) %>%
+  ungroup() %>%
+  mutate(
+    phylum_grouped = ifelse(phylum %in% expected_taxon, 
+                            phylum, 
+                            "off-target"),
+    chosen_level = case_when(phylum == "Arthropoda" ~ expected_taxon, 
+                             TRUE ~ phylum_grouped),
+    chosen_level = replace_na(chosen_level, "NA"),
+  ) %>%
+  arrange(expected_taxon) %>% 
+  distinct(qseqid, .keep_all = TRUE) %>%
+  left_join(primers_per_contig, by = c("subset", "clean_contig" = "seqID"))
 
+target_simplified <-all_BLAST_barcodes_taxonomy_lca %>% 
+  filter(!chosen_level == "off-target") %>% 
+  select(qseqid, 
+         sample, 
+         primer_set, 
+         barcode, 
+         primer_barcode, 
+         expected_taxon, 
+         kingdom_domain, 
+         phylum, 
+         class, 
+         order, 
+         chosen_level)
 
-lca_per_query %>% filter(taxon_grouped == "off-target") %>% as.data.frame() %>% View()
-
-off_target_simplified <-lca_per_query %>% filter(taxon_grouped == "off-target") %>% select(qseqid, sample, primer_set, barcode, primer_barcode, expected_taxon, kingdom_domain, phylum, class, order, taxon_grouped)
+off_target_simplified <-all_BLAST_barcodes_taxonomy_lca %>% 
+  filter(chosen_level == "off-target") %>% 
+  select(qseqid, 
+         sample, 
+         primer_set, 
+         barcode, 
+         primer_barcode, 
+         expected_taxon, 
+         kingdom_domain, 
+         phylum, 
+         class, 
+         order, 
+         chosen_level)
 ```
 
 
 ```{r readcounts for all contigs violins, fig.height=3, fig.width=3}
 # readcount violins
-sum_contigs <-
-  lca_per_query %>% 
+sum_primer_barcode <-
+  all_BLAST_barcodes_taxonomy_lca %>%
   group_by(primer_barcode) %>% 
   summarize(total =n())
 
-sum_contigs_maxrc <-
-  lca_per_query %>% 
-  slice_max(readcount, by  = c(sample, barcode)) %>% 
-  group_by(primer_barcode) %>% 
-  summarize(total =n())
-
-sum_contigs_primers <-
-  lca_per_query %>% 
-  group_by(primer_set) %>% 
-  summarize(total =n())
-
-readcounts_violins <- all_BLAST_barcodes %>%
-  distinct(qseqid, .keep_all = TRUE) %>%
-  mutate(qseqid = fct_reorder(qseqid, readcount)) %>%
+readcounts_violins <- all_BLAST_barcodes_taxonomy_lca %>%
   ggplot(aes(x = primer_barcode, y = readcount, fill = primer_barcode)) +
   geom_violin(alpha = 0.5) +
   geom_boxplot(width = 0.2,
@@ -191,14 +245,17 @@ readcounts_violins <- all_BLAST_barcodes %>%
     name = ""
   ) +
   theme_classic(base_size = 8) +
-  geom_text(data = sum_contigs, aes(
+geom_text(
+  data = sum_primer_barcode,
+  aes(
     label = total,
     y = 11000,
     hjust = 0.5,
     vjust = 0
-  )) +
+  ),size = 3)+
   theme(
     axis.text.x = element_blank(),
+    text = element_text(size = 8),
     legend.key.size = unit(0.3, "cm"),
     legend.position = "bottom"
   ) +
@@ -207,80 +264,164 @@ readcounts_violins <- all_BLAST_barcodes %>%
 
 readcounts_violins
 
-all_BLAST_barcodes %>%
-  distinct(qseqid, .keep_all = TRUE) %>%
-  slice_max(readcount, by = c(sample, barcode)) %>% 
-  mutate(qseqid = fct_reorder(qseqid, readcount)) %>%
-  ggplot(aes(x = primer_barcode, y = readcount, fill = primer_barcode)) +
-  geom_violin(alpha = 0.5) +
+# ggsave(
+#   filename = "plots/readcount_violins_log10.pdf",
+#   plot = readcounts_violins,
+#   width = 3,
+#   height = 3
+# )
+
+all_BLAST_barcodes_taxonomy_lca %>%
+  ggplot(aes(x = primer_barcode, y = qseqs_length, fill = primer_barcode)) +
   geom_boxplot(width = 0.2,
                color = "black",
                alpha = 0.9) +
-  scale_y_log10(
-    breaks = c(1, 10, 100, 1000, 10000),
-    labels = c("1", "10", "100", "1,000", "10,000")
-  ) +
   scale_fill_manual(
     values = barcode_colours,
     name = ""
   ) +
   theme_classic(base_size = 8) +
-  geom_text(data = sum_contigs_maxrc, aes(
-    label = total,
-    y = 11000,
-    hjust = 0.5,
-    vjust = 0
-  )) +
+  geom_text(
+    data = sum_contigs,
+    aes(
+      label = total,
+      y = 4500,
+      hjust = 0.5,
+      vjust = 0
+    ),
+  
+  size = 3)+
   theme(
     axis.text.x = element_blank(),
     legend.key.size = unit(0.3, "cm"),
     legend.position = "bottom"
   ) +
   guides(fill = guide_legend(nrow = 2)) +
-  labs(y = "log10 scaled Read Counts", x = "Barcode & Primer")
-
-all_BLAST_barcodes %>%
-  distinct(qseqid, .keep_all = TRUE) %>%
-  mutate(qseqid = fct_reorder(qseqid, readcount)) %>%
-  ggplot(aes(x = primer_set, y = readcount, fill = primer_set)) +
-  geom_violin(alpha = 0.5) +
-  geom_boxplot(width = 0.2,
-               color = "black",
-               alpha = 0.9) +
-  scale_y_log10(
-    breaks = c(1, 10, 100, 1000, 10000),
-    labels = c("1", "10", "100", "1,000", "10,000")
-  ) +
-  scale_fill_manual(
-    values = c("maroon4",
-                     "lightskyblue",
-                     "olivedrab1",
-                     "darkolivegreen"),
-    name = ""
-  ) +
-  theme_classic(base_size = 8) +
-  geom_text(data = sum_contigs_primers, aes(
-    label = total,
-    y = 11000,
-    hjust = 0.5,
-    vjust = 0
-  )) +
-  theme(
-    axis.text.x = element_blank(),
-    legend.key.size = unit(0.3, "cm"),
-    legend.position = "bottom"
-  ) +
-  guides(fill = guide_legend(nrow = 2)) +
-  labs(y = "log10 scaled Read Counts", x = "Barcode & Primer")
-
-
-ggsave(
-  filename = "plots/readcount_violins_log10.pdf",
-  plot = readcounts_violins,
-  width = 3,
-  height = 3
-)
+  labs(y = "Barcode lengths", x = "Barcode & Primer")
 ```
+```{r fig.height=12, fig.width=16, message=FALSE, warning=FALSE}
+is_acceptable <- function(type) {
+  has <- function(p) str_detect(type, fixed(p))
+  case_when(
+    is.na(type)                        ~ "no exact-match hit",
+    has("18S+ fwd") & has("18S+ rev")  ~ "acceptable",
+    has("28S fwd")  & has("28S rev")   ~ "acceptable",
+    has("Moorea fwd") & has("COI rvs") ~ "acceptable",
+    has("Sauron fwd") & has("COI rvs") ~ "acceptable",
+    TRUE                               ~ "unacceptable"
+  )
+}
+
+all_BLAST_barcodes_taxonomy_lca <- all_BLAST_barcodes_taxonomy_lca %>%
+  mutate(combo_status = factor(is_acceptable(type),
+                               levels = c("acceptable", "unacceptable", "no exact-match hit")))
+
+sum_primer_types_only <- all_BLAST_barcodes_taxonomy_lca %>%
+  count(type, primer_barcode, combo_status, name = "total")
+
+all_BLAST_barcodes_taxonomy_lca %>%
+  ggplot(aes(x = type, y = qseqs_length, color = combo_status)) +
+  geom_jitter() +
+  theme_bw(base_size = 10) +
+  geom_text(
+    data = sum_primer_types_only,
+    aes(label = total, y = 4500, hjust = 0.5, vjust = 0),
+    size = 4) +
+  scale_colour_manual(values = c("acceptable" = "darkolivegreen",
+                                 "unacceptable" = "salmon2",
+                                 "no exact-match hit" = "grey80"),
+                      name = NULL) +
+  theme(
+    axis.text.x = element_text(angle = 30, hjust = 1),
+    legend.position = "bottom"
+  ) +
+  scale_x_discrete(labels = function(x) str_wrap(x, width = 15)) +
+  guides(fill = guide_legend(nrow = 2)) +
+  labs(y = "Barcode lengths", x = "Barcode & Primer") +
+  facet_wrap(~primer_barcode, scales = "free_x", ncol = 3)
+```
+
+
+```{r examining primer pairs in the unmatched 28S/18S barcodes from the 18S+ amplicon, message=FALSE}
+all_28S_18Splus_barcodes<-
+  all_BLAST_barcodes_taxonomy_lca %>% 
+  filter(primer_barcode == "28S:18S+") %>% 
+  mutate(clean_contig = str_extract(qseqid, "(?<=::)[^:]+"))
+
+all_18S_18Splus_barcodes<-
+  all_BLAST_barcodes_taxonomy_lca %>% 
+  filter(primer_barcode == "18S:18S+") %>% 
+  mutate(clean_contig = str_extract(qseqid, "(?<=::)[^:]+"))
+
+weird_28S_18Splus_barcodes<-
+  anti_join(all_28S_18Splus_barcodes, all_18S_18Splus_barcodes, by = "clean_contig")
+
+weird_28S_18Splus_barcodes %>% 
+  pull(clean_contig) %>% 
+  write_lines("weird_28S_18Splus_barcodes.txt")
+
+weird_18S_18Splus_barcodes<-
+  anti_join(all_18S_18Splus_barcodes, all_28S_18Splus_barcodes, by = "clean_contig")
+
+weird_28S_18Splus_barcodes %>% 
+  ggplot(aes(x = qseqs_length))+
+  geom_histogram(binwidth = 20)+
+  theme_minimal()+
+  labs(x = "length")
+  
+weird_28S_18Splus_barcodes %>% 
+  ggplot(aes(y = qseqs_length, x = primer_barcode))+
+  geom_violin(trim = T, alpha = 0.01)+
+  theme_minimal()+
+  scale_y_continuous(breaks = c(seq(0, 4000, 500)))+
+  labs(y = "length")+
+  theme(axis.text.x = element_blank(),
+       axis.ticks.x = element_blank())
+
+# weird_18S_18Splus_barcodes %>% 
+#   ggplot(aes(x = qseqs_length))+
+#   geom_histogram(binwidth = 40)+
+#   theme_minimal()+
+#   labs(x = "length")
+#   
+# weird_18S_18Splus_barcodes %>% 
+#   ggplot(aes(y = qseqs_length, x = primer_barcode))+
+#   geom_violin(trim = T, alpha = 0.01)+
+#   theme_minimal()+
+#   scale_y_continuous(breaks = c(seq(0, 4000, 500)))+
+#   labs(y = "length")+
+#   theme(axis.text.x = element_blank(),
+#        axis.ticks.x = element_blank())
+
+primer_names <- c("SSU_F04" = "18S+ fwd", "28S_3RC" = "18S+ rev",
+                  "F63.2"   = "28S fwd",  "R3264.2" = "28S rev")
+
+primer_patterns <- read_tsv("weird_28S_18Splus_barcodes_primer_patterns_new.tsv") %>% 
+   mutate(primer = factor(primer_names[sub("\\|.*", "", patternName)],
+                         levels = primer_names))
+primer_patterns %>%
+  group_by(seqID) %>%
+  summarise(type = paste(sort(unique(primer)), collapse = " + "), .groups = "drop") %>% 
+  count(type) %>% 
+  ggplot(aes(x = n, y = reorder(type, n))) +
+  geom_col(fill = "#3b7a8c") +
+  geom_text(aes(label = n), hjust = -0.3, size = 3) +
+  scale_x_continuous(breaks = c(seq(0, 70, 5))) +
+  labs(x = "Number of contigs", y = NULL,
+       title = paste0("Primer patterns per weird 28S:18S+ contig"))+
+  theme_minimal()
+
+
+primer_patterns %>%
+  group_by(seqID) %>%
+  summarise(type = paste(sort(unique(primer)), collapse = " + "), .groups = "drop") %>% 
+  filter(type == "28S fwd + 28S rev") %>% 
+  pull(seqID) %>% 
+  write_lines("under1500bp_weird_28S_18Splus_barcodes.txt")
+```
+
+
+
 ```{r}
 percentage_maxrc <-
   left_join(sum_contigs, sum_contigs_maxrc, by = "primer_barcode") %>% 
@@ -299,7 +440,7 @@ ggplot(percentage_maxrc, aes(x = "", y = value, fill = variable)) +
   geom_text(aes(label = label),
             position = position_stack(vjust = 0.5),
             size = 2.5) +
-  scale_fill_paletteer_d("ggsci::alternating_igv")+
+  scale_fill_manual(values = c("#1E98A3", "#FF980B"))+
   theme(axis.text= element_blank(),
         axis.ticks = element_blank(),
         axis.title = element_blank(),
@@ -422,52 +563,92 @@ ggsave(
 ## proportions of correctly LCA-BLAST-ing contigs per chosen taxon
 
 ```{r phyla proportion plot grouped}
-lca_per_query %>%
-  distinct(qseqid, primer_barcode, .keep_all = TRUE) %>%
-  filter(!is.na(expected_taxon)) %>%
-  mutate(
-    hit = if_else(taxon_grouped %in% expected_taxon, taxon_grouped, "Other"),
-    #hit = factor(hit, levels = c("Other", expected_taxon))
+make_proportion_data <- function(data, taxa_filter, category_expr) {
+  data %>%
+    #distinct(qseqid, primer_barcode, .keep_all = TRUE) %>% 
+    filter(expected_taxon %in% taxa_filter) %>%
+    mutate(phylum_category = {{ category_expr }}) %>%
+    group_by(expected_taxon, primer_set, phylum_category, barcode) %>%
+    summarise(n = n_distinct(qseqid), .groups = "drop") %>%
+    complete(nesting(expected_taxon, primer_set, barcode),
+             phylum_category,
+             fill = list(n = 0)) %>%
+    group_by(expected_taxon, primer_set, barcode) %>%
+    mutate(proportion = n / sum(n)) %>%
+    ungroup()
+}
+
+create_phylum_proportion_plot_grouped <- function(data, level_order, colours = chosen_level_colours) {
+  data %>%
+    mutate(
+      stack_order = case_when(
+        as.character(phylum_category) == as.character(expected_taxon) ~ 3,
+        as.character(phylum_category) == "Other" ~ 1,
+        TRUE ~ 2
+      ),
+      phylum_category = factor(phylum_category, levels = c("Other", level_order))
+    ) %>%
+    arrange(primer_set, barcode, expected_taxon, desc(stack_order)) %>%
+    ggplot(aes(
+      x = expected_taxon,
+      y = proportion,
+      fill = phylum_category,
+      group = interaction(expected_taxon, stack_order)
+    )) +
+    #geom_col(position = position_stack(), width = 0.7) +
+    geom_col(width = 0.7)+
+    scale_y_continuous(labels = scales::percent_format()) +
+    scale_fill_manual(values = colours) +
+    labs(x = "Taxon sampled", y = "Proportion of hits", fill = "Phylum") +
+    theme_classic(base_size = 7) +
+    theme(
+      axis.text.x = element_text(angle = 45, hjust = 1),
+      legend.position = c(0.85, 0.2),
+      legend.text = element_text(size = 5),
+      legend.key.size = unit(0.4, "cm"),
+      strip.text.x = element_text(size = 5)
+    ) +
+    guides(fill = guide_legend(ncol = 2)) +
+    facet_wrap(vars(primer_set, barcode), scales = "free_x")
+}
+
+target_taxa_for_grouped_stack <- c(
+  "Annelida",
+  "Ciliophora",
+  "Gastrotricha",
+  "Nematoda",
+  "Platyhelminthes",
+  "Rotifera",
+  "Tardigrada",
+  "Acari",
+  "Cladocera",
+  "Copepoda",
+  "Ostracoda"
+)
+
+plot_chosen_stacked_proportions <- all_BLAST_barcodes_taxonomy_lca %>%
+  make_proportion_data(
+    taxa_filter   = target_taxa_for_grouped_stack,
+    category_expr = if_else(
+      !is.na(chosen_level) &
+        chosen_level %in% target_taxa_for_grouped_stack,
+      chosen_level,
+      "Other"
+    )
   ) %>%
-  count(primer_set, barcode, expected_taxon, hit, name = "n_contigs") %>%
-  ggplot(aes(x = expected_taxon, y = n_contigs, fill = hit)) +
-  geom_col(width = 0.7, position = "fill") +   # percentages: geom_col(position = "fill", width = 0.7)
-  scale_fill_manual(values = chosen_level_colours) +
-  facet_wrap(vars(primer_set, barcode), scales = "free_x") +
-  labs(x = "Taxon sampled", y = "Contigs", fill = "Taxon", title = "All possible contigs") +
-  theme_classic(base_size = 7) +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+  create_phylum_proportion_plot_grouped(level_order = target_taxa_for_grouped_stack)
 
-lca_per_query %>%
-  distinct(qseqid, primer_barcode, .keep_all = TRUE) %>%
-    slice_max(readcount, by = c(sample, barcode)) %>%
-  filter(!is.na(expected_taxon)) %>%
-  mutate(
-    hit = if_else(taxon_grouped %in% expected_taxon, taxon_grouped, "Other"),
-    #hit = factor(hit, levels = c("Other", expected_taxon))
-  ) %>%
-  count(primer_set, barcode, expected_taxon, hit, name = "n_contigs") %>%
-  ggplot(aes(x = expected_taxon, y = n_contigs, fill = hit)) +
-  geom_col(width = 0.7, position = "fill") +   # percentages: geom_col(position = "fill", width = 0.7)
-  scale_fill_manual(values = chosen_level_colours) +
-  facet_wrap(vars(primer_set, barcode), scales = "free_x") +
-  labs(x = "Taxon sampled", y = "Contigs", fill = "Taxon", title = "Only keeping max read count contig per sample per barcode") +
-  theme_classic(base_size = 7) +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+plot_chosen_stacked_proportions
 
-off_target_simplified %>%
-  distinct(qseqid, primer_barcode, .keep_all = TRUE) %>%
-  filter(!is.na(expected_taxon)) %>%
-  count(primer_set, barcode, expected_taxon, kingdom_domain, phylum, name = "n_contigs") %>%
-  ggplot(aes(x = expected_taxon, y = n_contigs, fill = kingdom_domain)) +
-  geom_col(width = 0.7, position = "fill") +
-  facet_wrap(vars(primer_set, barcode), scales = "free_x") +
-  scale_fill_paletteer_d("palettetown::clefairy")+
-    labs(x = "Taxon sampled", y = "Contigs", fill = "Taxon", title = "off-target kingdom/domains") +
-  theme_classic(base_size = 7) +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1))
-
+ggsave(
+  filename = "plots/plot_chosen_stacked_proportions.pdf",
+  plot = plot_chosen_stacked_proportions,
+  width = 8,
+  height = 5
+)
 ```
+
+
 
 # supplementary figures and tables
 
