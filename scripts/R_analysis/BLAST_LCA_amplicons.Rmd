@@ -291,7 +291,7 @@ all_BLAST_barcodes_taxonomy_lca %>%
 ```
 ```{r fig.height=12, fig.width=16, message=FALSE, warning=FALSE}
 sum_primer_types_only <- all_BLAST_barcodes_taxonomy_lca %>%
-  count(type, primer_barcode, combo_status, name = "total")
+  count(type, combo_status, name = "total")
 
 all_BLAST_barcodes_taxonomy_lca %>%
   ggplot(aes(x = type, y = qseqs_length, color = combo_status)) +
@@ -311,8 +311,7 @@ all_BLAST_barcodes_taxonomy_lca %>%
   ) +
   scale_x_discrete(labels = function(x) str_wrap(x, width = 15)) +
   guides(fill = guide_legend(nrow = 2)) +
-  labs(y = "Barcode lengths", x = "Barcode & Primer") +
-  facet_wrap(~primer_barcode, scales = "free_x", ncol = 3)
+  labs(y = "Barcode lengths", x = "Barcode & Primer")
 ```
 
 
@@ -514,7 +513,7 @@ create_lollipop_plot <- function(data,
 
 plot_matching_ranks_lollipop <-
   create_lollipop_plot(
-    all_BLAST_barcodes_taxonomy_lca %>% filter(maxrc = TRUE),
+    all_BLAST_barcodes_taxonomy_lca %>% filter(maxrc == TRUE),
     matching_rank,
     facet_vars = c("primer_set", "barcode"),
     biological_rank_order = TRUE
@@ -596,6 +595,19 @@ target_taxa_for_grouped_stack <- target_taxa_for_grouped_stack[!target_taxa_for_
     )
   ) %>%
   create_phylum_proportion_plot_grouped(level_order = target_taxa_for_grouped_stack)
+  
+#plot_chosen_stacked_proportions_maxrc <- 
+  all_BLAST_barcodes_taxonomy_lca %>% filter(maxrc == TRUE) %>% 
+  make_proportion_data(
+    taxa_filter   = target_taxa_for_grouped_stack,
+    category_expr = if_else(
+      !is.na(chosen_level) &
+        chosen_level %in% target_taxa_for_grouped_stack,
+      chosen_level,
+      "Other"
+    )
+  ) %>%
+  create_phylum_proportion_plot_grouped(level_order = target_taxa_for_grouped_stack)
 
 #plot_chosen_stacked_proportions_acceptable <- 
   all_BLAST_barcodes_taxonomy_lca %>% filter(combo_status == "acceptable") %>% 
@@ -609,22 +621,9 @@ target_taxa_for_grouped_stack <- target_taxa_for_grouped_stack[!target_taxa_for_
     )
   ) %>%
   create_phylum_proportion_plot_grouped(level_order = target_taxa_for_grouped_stack)
-
-#plot_chosen_stacked_proportions_maxrc <- 
-  all_BLAST_barcodes_taxonomy_lca %>% filter(maxrc = TRUE) %>% 
-  make_proportion_data(
-    taxa_filter   = target_taxa_for_grouped_stack,
-    category_expr = if_else(
-      !is.na(chosen_level) &
-        chosen_level %in% target_taxa_for_grouped_stack,
-      chosen_level,
-      "Other"
-    )
-  ) %>%
-  create_phylum_proportion_plot_grouped(level_order = target_taxa_for_grouped_stack)
   
 #plot_chosen_stacked_proportions_maxrc_acceptable <- 
-  all_BLAST_barcodes_taxonomy_lca %>% filter(combo_status == "acceptable") %>% filter(maxrc = TRUE) %>% 
+  all_BLAST_barcodes_taxonomy_lca %>% filter(combo_status == "acceptable") %>% filter(maxrc == TRUE) %>% 
   make_proportion_data(
     taxa_filter   = target_taxa_for_grouped_stack,
     category_expr = if_else(
@@ -655,7 +654,7 @@ target_taxa_for_grouped_stack <- target_taxa_for_grouped_stack[!target_taxa_for_
 ```{r barcode readcounts csv}
 all_BLAST_barcodes_taxonomy_lca %>% 
   filter(combo_status == "acceptable") %>% 
-  filter(maxrc = TRUE) %>% 
+  filter(maxrc == TRUE) %>% 
   distinct(qseqid, .keep_all = TRUE) %>% 
   group_by(primer_barcode) %>% 
   summarise(
@@ -676,8 +675,8 @@ all_BLAST_barcodes_taxonomy_lca %>%
 ```{r}
 plot_phyla_clean_lollipop <- create_lollipop_plot(
   all_BLAST_barcodes_taxonomy_lca %>% 
-    filter(combo_status == "acceptable") %>% 
-    filter(maxrc = TRUE) ,
+    #filter(combo_status == "acceptable") %>% 
+    filter(maxrc == TRUE) ,
   expected_taxon,
   facet_vars = c("primer_set", "barcode")
 ) +
@@ -711,8 +710,8 @@ all_BLAST_barcodes_taxonomy_lca %>%
   )
 
 all_BLAST_barcodes_taxonomy_lca %>%
-  filter(maxrc = TRUE) %>% 
-  filter(combo_status == "acceptable") %>% 
+  filter(maxrc == TRUE) %>% 
+  #filter(combo_status == "acceptable") %>% 
   ggplot(aes(x = sample, y = chosen_level, size = readcount, color = chosen_level)) +
   geom_point() +
   scale_size_continuous(range = c(0.2, 3), name = "Read Count") +
