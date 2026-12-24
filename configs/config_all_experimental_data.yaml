@@ -13,7 +13,7 @@ mac: false
 
 # Input/Output directories
 raw_reads: "input_reads_all_experimental" # Directory containing input FASTQ files
-work_dir: "results_all_experimental_data_v4_M13flagreadspy_aux" # All outputs go here
+work_dir: "results_all_experimental_data_v5_TSP_M13" # All outputs go here
 
 # Adapter file paths (relative to repo root)
 sp5_adapters: "adapters_primers/M13_amplicon_indices_forward.fa"
@@ -24,7 +24,7 @@ sp27_adapters: "adapters_primers/M13_amplicon_indices_reverse_valid.fa"
 barbell_bin: barbell_git_671cab1a/bin/barbell # make sure to install barbell first using the aux code!!
 barbell_make_filters: "scripts/auxiliary_code/make_filters.py"
 
-# Remove reads containing M13 tags after demultiplexing, to remove partial primer-dimers from amplification
+# Filter out reads with aberrant primer and M13 hits to avoid contamination between wells and concatemers
 remove_m13: true                                     # drop reads containing M13 motifs
 m13_fasta: "adapters_primers/M13_segment_only.fa"    # M13 motifs to search for
 m13_mismatches: 3                                    # substitutions allowed

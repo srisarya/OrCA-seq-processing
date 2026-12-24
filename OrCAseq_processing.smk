@@ -428,6 +428,7 @@ rule barbell_trim:
                     echo "no reads: ${{sp27}}_${{sp5}}" >> "{log}"
                     : | gzip -c > "$dest"
                 fi
+                rm -rf {params.demux_dir}/"$src"
             done
         done
         """
@@ -439,19 +440,19 @@ rule barbell_trim:
 #   - reads >= cutoff bp : drop only if an M13 match starts within the
 #                          first M13_END_FRACTION of the read
 # ----------------------------------------
+
 rule m13_filter:
     input:
         fastq=f"{WORK_DIR}/barbell/{{sample}}/demuxed_renamed/{{combo}}_{{sample}}.fastq.gz",
         m13=[M13_FASTA] if REMOVE_M13 else [],
-        flagger="scripts/auxiliary_code/m13_flag_reads.py"
+        primers=[v["r1"] for v in config["primers"].values()],
+        flagger="scripts/auxiliary_code/filter_TSPs_M13s.py"
     output:
         fastq=f"{WORK_DIR}/barbell/{{sample}}/demux_M13_filtered/{{combo}}_{{sample}}.fastq.gz",
         summary=f"{WORK_DIR}/barbell/{{sample}}/m13_summary/{{combo}}_m13_filter_summary.tsv"
     params:
         remove_m13="1" if REMOVE_M13 else "0",
-        mm=M13_MISMATCHES,
-        cutoff=M13_LENGTH_CUTOFF,
-        frac=M13_END_FRACTION
+        mm=M13_MISMATCHES
     threads:
         M13_THREADS
     conda:
@@ -467,8 +468,7 @@ rule m13_filter:
         trap 'rm -rf "$tmp"' EXIT
 
         name="$(basename "{output.fastq}")"
-        printf "file\treads_in\treads_short\treads_long\tremoved_short\tremoved_long\treads_out\n" \
-            > "{output.summary}"
+        printf "file\treads_in\treads_removed\treads_out\n" > "{output.summary}"
 
         # read ID + length for every read
         seqkit fx2tab -n -i -l -j {threads} "{input.fastq}" > "$tmp/lens.tsv"
@@ -478,23 +478,27 @@ rule m13_filter:
         if [ "$n_in" -eq 0 ]; then
             echo "no reads: {wildcards.combo}" >> "{log}"
             : | gzip -c > "{output.fastq}"
-            printf "%s\t0\t0\t0\t0\t0\t0\n" "$name" >> "{output.summary}"
+            printf "%s\t0\t0\t0\n" "$name" >> "{output.summary}"
             exit 0
         fi
 
-        # M13 hits: seqID (col 1), start (col 5; 1-based). Stays empty if M13 removal is off.
+        # one primer file from all the config entries (blank lines dropped)
+        awk 'NF' {input.primers} > "$tmp/primers.fa"
+
+        # primers, both strands: seqID, primer name, strand, start, end
+        seqkit locate -j {threads} -d -f "$tmp/primers.fa" "{input.fastq}" 2>> "{log}" \
+            | tail -n +2 | cut -f1,2,4,5,6 > "$tmp/primer_hits.tsv"
+
+        # M13, given strand only: seqID, start, end. Stays empty if M13 removal is off.
         : > "$tmp/hits.tsv"
         if [ "{params.remove_m13}" = "1" ]; then
             seqkit locate -j {threads} -P -m {params.mm} -f "{input.m13}" "{input.fastq}" \
                 | tail -n +2 | cut -f1,5,6 > "$tmp/hits.tsv" || true
         fi
 
-        # length-aware flagging (short: any hit; long: hit in first fraction of read)
         python "{input.flagger}" \
-            --lens "$tmp/lens.tsv" --hits "$tmp/hits.tsv" \
-            --cutoff {params.cutoff} --frac {params.frac} \
-            --ids-out "$tmp/ids.txt" --counts-out "$tmp/counts.tsv" >> "{log}" 2>&1
-        read -r n_short n_long rm_short rm_long < "$tmp/counts.tsv"
+            --lens "$tmp/lens.tsv" --primer-hits "$tmp/primer_hits.tsv" \
+            --m13-hits "$tmp/hits.tsv" --ids-out "$tmp/ids.txt" >> "{log}" 2>&1
 
         if [ -s "$tmp/ids.txt" ]; then
             seqkit grep -j {threads} -v -f "$tmp/ids.txt" "{input.fastq}" -o "{output.fastq}" >> "{log}" 2>&1
@@ -502,10 +506,8 @@ rule m13_filter:
             cp "{input.fastq}" "{output.fastq}"
         fi
 
-        # gzip -dc rather than zcat: macOS zcat expects .Z files
-        n_out=$(( $(gzip -dc "{output.fastq}" | wc -l) / 4 ))
-        printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
-            "$name" "$n_in" "$n_short" "$n_long" "$rm_short" "$rm_long" "$n_out" >> "{output.summary}"
+        n_removed=$(( $(wc -l < "$tmp/ids.txt") ))
+        printf "%s\t%s\t%s\t%s\n" "$name" "$n_in" "$n_removed" "$((n_in - n_removed))" >> "{output.summary}"
         """
 
 
@@ -836,7 +838,7 @@ rule blast:
     input:
         fasta=blast_query
     output:
-        blast=f"{WORK_DIR}/BLAST/{{sample}}/{{combo}}_{{target}}_blast.tsv",
+        blast=temp(f"{WORK_DIR}/BLAST/{{sample}}/{{combo}}_{{target}}_blast.tsv"),
         top5=f"{WORK_DIR}/BLAST/{{sample}}/{{combo}}_{{target}}_blast_top5.tsv"
     wildcard_constraints:
         target="COI|18S|28S"
