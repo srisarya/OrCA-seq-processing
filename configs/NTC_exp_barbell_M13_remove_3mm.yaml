@@ -26,9 +26,10 @@ sp5_adapters: "adapters_primers/M13_amplicon_indices_forward.fa"
 sp27_adapters: "adapters_primers/M13_amplicon_indices_reverse_valid.fa"
 
 # Barbell filter-generation script (relative to repo root, or an absolute path)
+barbell_bin: barbell_git_671cab1a/bin/barbell # make sure to install barbell first using the aux code!!
 barbell_make_filters: "scripts/auxiliary_code/make_filters.py"
 
-# Remove reads containing M13 tags after demultiplexing, to remove partial primer-dimers from amplification
+# Filter out reads with aberrant primer and M13 hits to avoid contamination between wells and concatemers
 remove_m13: true                                     # drop reads containing M13 motifs
 m13_fasta: "adapters_primers/M13_segment_only.fa"    # M13 motifs to search for
 m13_mismatches: 3                                    # substitutions allowed
@@ -50,7 +51,7 @@ run_round2: false
 amplicon_types:
   rRNAs:
     min_size: 1000
-    max_size: 3500
+    max_size: 5000
   COIs:
     min_size: 300
     max_size: 900

@@ -16,7 +16,7 @@ dataset_name: "COI_47_subsampled"
 
 # Input/Output directories
 raw_reads: "input_reads_COI47" # Directory containing input FASTQ files
-work_dir: "results_COI47_barbell_M13filt_3mm" # All outputs go here
+work_dir: "results_COI47_barbell_M13filt_3mm_new" # All outputs go here
 
 # Adapter file paths (relative to repo root)
 sp5_adapters: "adapters_primers/M13_amplicon_indices_forward.fa"
@@ -26,13 +26,15 @@ sp5_adapters: "adapters_primers/M13_amplicon_indices_forward.fa"
 sp27_adapters: "adapters_primers/M13_amplicon_indices_reverse_valid.fa"
 
 # Barbell filter-generation script (relative to repo root, or an absolute path)
+barbell_bin: barbell_git_671cab1a/bin/barbell # make sure to install barbell first using the aux code!!
 barbell_make_filters: "scripts/auxiliary_code/make_filters.py"
 
-# Remove reads containing M13 tags after demultiplexing, to remove partial primer-dimers from amplification
+# Filter out reads with aberrant primer and M13 hits to avoid contamination between wells and concatemers
 remove_m13: true                                     # drop reads containing M13 motifs
 m13_fasta: "adapters_primers/M13_segment_only.fa"    # M13 motifs to search for
 m13_mismatches: 3                                    # substitutions allowed
 m13_filter_threads: 4
+
 
 # Primer files per amplicon type -- each amplicon_type below must have
 # a matching entry here so primer_removal strips the correct primers.
@@ -49,3 +51,10 @@ amplicon_types:
   COIs:
     min_size: 300
     max_size: 900
+
+
+# running BLAST on the barcodes assembled
+blast_dbs:
+  COI: databases/BOLDistilled_db/BOLDistilled_COI_Oct2026_boldtax
+  18S: databases/Eukaryome_db/General_EUK_SSU_v2.1.sp.fa
+  28S: databases/Eukaryome_db/General_EUK_LSU_v2.1.sp.fa
